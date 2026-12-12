@@ -2407,6 +2407,17 @@
         <input type="date" class="form-input" id="parkedCloseDate" />
       </div>
     </div>
+    <!-- Shop/Partner exit: what came back and when the business was closed out (optional) -->
+    <div id="parkedExitFields" style="display:none;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px;">
+      <div class="form-group" style="margin-bottom:0;">
+        <label class="form-label">Returned Amount (₹)</label>
+        <input type="text" class="form-input" id="parkedExitAmount" placeholder="0" inputmode="decimal" oninput="formatAmtInput(this)" />
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label class="form-label">Closing Date</label>
+        <input type="date" class="form-input" id="parkedExitDate" />
+      </div>
+    </div>
     <div style="height:14px;"></div>
 
     <div class="form-group">
@@ -6799,6 +6810,8 @@ function renderParkedTypeGrid() {
   else if (_parkedSelectedType === 'fd')     { lbl.textContent = 'Bank / FD name'; inp.placeholder = 'e.g., SBI FD 2026'; }
   else if (isGold)                           { lbl.textContent = 'Description'; inp.placeholder = 'e.g., Gold chain, Coins'; }
   else { lbl.textContent = 'Name / Description'; inp.placeholder = ''; }
+  const exitFields = document.getElementById('parkedExitFields');
+  if (exitFields) exitFields.style.display = _parkedSelectedType === 'partnership' ? 'grid' : 'none';
   if (isGold) renderParkedPurity();
 }
 function setParkedPurity(p) { _parkedPurity = p; renderParkedPurity(); }
@@ -6825,6 +6838,8 @@ function openParkedModal(id) {
   document.getElementById('parkedInterestUpfront').value = (p && p.interestUpfront) ? Number(p.interestUpfront).toLocaleString('en-IN') : '';
   document.getElementById('parkedCompounding').value = (p && p.compounding) ? p.compounding : 'simple';
   document.getElementById('parkedCloseDate').value   = (p && p.closeDate) ? p.closeDate : '';
+  document.getElementById('parkedExitAmount').value  = (p && p.exitAmount) ? Number(p.exitAmount).toLocaleString('en-IN') : '';
+  document.getElementById('parkedExitDate').value    = (p && p.exitDate) ? p.exitDate : '';
   // Receipt state
   _parkedReceiptData = (p && p.receipt) ? p.receipt : null;
   _parkedReceiptType = (p && p.receiptType) ? p.receiptType : null;
@@ -6860,6 +6875,7 @@ function saveParked() {
   if (amount<=0) { alert('Please enter an amount'); return; }
 
   const isGold = _parkedSelectedType === 'gold';
+  const isPartner = _parkedSelectedType === 'partnership';
   const grams  = isGold ? (parseFloat(document.getElementById('parkedGrams').value) || 0) : 0;
   const purity = isGold ? _parkedPurity : '';
 
@@ -6873,6 +6889,8 @@ function saveParked() {
     updatedAt: Date.now(),
     type: _parkedSelectedType, name, amount, date, notes,
     grams, purity, interestPct, closeDate, interestUpfront, compounding,
+    exitAmount: isPartner ? parseAmt(document.getElementById('parkedExitAmount').value) : 0,
+    exitDate:   isPartner ? document.getElementById('parkedExitDate').value : '',
     receipt: _parkedReceiptData || '',
     receiptType: _parkedReceiptType || '',
     receiptName: _parkedReceiptName || '',
