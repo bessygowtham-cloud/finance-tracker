@@ -2258,9 +2258,63 @@
       <div class="cat-grid" id="invTypeGrid"></div>
     </div>
 
-    <div class="form-group">
+    <!-- Mutual fund / SIP: pick the fund so today's NAV can be fetched automatically -->
+    <div id="fundFields" style="display:none;">
+      <div class="form-group">
+        <label class="form-label">Mutual Fund (search by name)</label>
+        <input type="text" class="form-input" id="invFundSearch" placeholder="e.g., Parag Parikh Flexi Cap" oninput="searchMfDebounced()" autocomplete="off" />
+        <div id="invFundResults" style="margin-top:6px;"></div>
+        <div id="invFundChosen" style="font-size:12px;font-weight:700;color:var(--primary);margin-top:6px;"></div>
+      </div>
+    </div>
+
+    <div class="form-group" id="invInvestedGroup">
       <label class="form-label">Amount Invested (₹)</label>
       <input type="text" class="form-input" id="invInvested" placeholder="0" inputmode="decimal" oninput="formatAmtInput(this)" />
+    </div>
+
+    <div id="mfUnitsGroup" style="display:none;">
+      <div class="form-group">
+        <label class="form-label">Units held</label>
+        <input type="number" class="form-input" id="invUnits" placeholder="e.g., 125.432" inputmode="decimal" step="0.001" />
+        <div style="font-size:11px;color:var(--muted);margin:6px 0 0 2px;">Current value = units × today's NAV, updated automatically</div>
+      </div>
+    </div>
+
+    <div id="sipFields" style="display:none;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-group">
+          <label class="form-label">SIP Amount (₹/month)</label>
+          <input type="text" class="form-input" id="invSipAmount" placeholder="0" inputmode="decimal" oninput="formatAmtInput(this)" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Day of month</label>
+          <input type="number" class="form-input" id="invSipDay" placeholder="e.g., 5" inputmode="numeric" min="1" max="31" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">SIP Start Date</label>
+        <input type="date" class="form-input" id="invSipStart" />
+        <div style="font-size:11px;color:var(--muted);margin:6px 0 0 2px;">Invested and units are worked out from the real NAV on each monthly date</div>
+      </div>
+    </div>
+
+    <div id="stockFields" style="display:none;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-group">
+          <label class="form-label">Quantity</label>
+          <input type="number" class="form-input" id="invQty" placeholder="e.g., 50" inputmode="decimal" step="0.01" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Avg Buy Price (₹)</label>
+          <input type="number" class="form-input" id="invBuyPrice" placeholder="0" inputmode="decimal" step="0.01" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Current Price (₹) — update when you want</label>
+        <input type="number" class="form-input" id="invCurPrice" placeholder="0" inputmode="decimal" step="0.01" />
+        <div style="font-size:11px;color:var(--muted);margin:6px 0 0 2px;">Leave Amount Invested empty to use quantity × buy price</div>
+      </div>
     </div>
 
     <!-- Gold-specific fields -->
@@ -2288,7 +2342,7 @@
       <input type="text" class="form-input" id="invCurrent" placeholder="0" inputmode="decimal" oninput="formatAmtInput(this)" />
     </div>
 
-    <div class="form-group">
+    <div class="form-group" id="invDateGroup">
       <label class="form-label">Date Invested</label>
       <input type="date" class="form-input" id="invDate" />
     </div>
@@ -6089,12 +6143,24 @@ function openInvestmentModal(id) {
     document.getElementById('invNotes').value = inv.notes || '';
     document.getElementById('invGrams').value = inv.grams || '';
     document.getElementById('invPurity').value = inv.purity || '22';
+    _invFund = { code: inv.schemeCode || '', name: inv.schemeName || '' };
+    document.getElementById('invUnits').value = inv.units || '';
+    document.getElementById('invSipAmount').value = inv.sipAmount ? Number(inv.sipAmount).toLocaleString('en-IN') : '';
+    document.getElementById('invSipDay').value = inv.sipDay || '';
+    document.getElementById('invSipStart').value = inv.sipStart || '';
+    document.getElementById('invQty').value = inv.qty || '';
+    document.getElementById('invBuyPrice').value = inv.buyPrice || '';
+    document.getElementById('invCurPrice').value = inv.curPrice || '';
   } else {
     invSelectedType = 'stocks';
-    ['invName','invInvested','invCurrent','invNotes','invGrams'].forEach(i => document.getElementById(i).value = '');
+    _invFund = { code: '', name: '' };
+    ['invName','invInvested','invCurrent','invNotes','invGrams','invUnits','invSipAmount','invSipDay','invQty','invBuyPrice','invCurPrice','invFundSearch'].forEach(i => document.getElementById(i).value = '');
+    document.getElementById('invSipStart').value = new Date().toISOString().slice(0,10);
     document.getElementById('invPurity').value = '22';
     document.getElementById('invDate').value = new Date().toISOString().slice(0,10);
   }
+  document.getElementById('invFundResults').innerHTML = '';
+  renderInvFundChosen();
   renderInvTypeGrid();
   toggleGoldFields();
   document.getElementById('investmentModal').classList.add('open');
@@ -6116,35 +6182,191 @@ function selectInvType(id) {
   toggleGoldFields();
 }
 function toggleGoldFields() {
-  const isGold = invSelectedType === 'gold';
-  document.getElementById('goldFields').style.display = isGold ? '' : 'none';
-  // Hide manual current-value field for gold (auto-computed)
-  document.getElementById('invCurrentGroup').style.display = isGold ? 'none' : '';
+  const t = invSelectedType;
+  const isGold = t === 'gold';
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('goldFields', isGold);
+  show('fundFields', t === 'mf' || t === 'sip');
+  show('mfUnitsGroup', t === 'mf');
+  show('sipFields', t === 'sip');
+  show('stockFields', t === 'stocks');
+  show('invInvestedGroup', t !== 'sip');
+  show('invDateGroup', t !== 'sip');
+  // Current value is auto-computed for gold, SIP, stocks (qty × price) and funds with a chosen scheme
+  const autoCurrent = isGold || t === 'sip' || t === 'stocks' || (t === 'mf' && !!_invFund.code);
+  show('invCurrentGroup', !autoCurrent);
+}
+
+// ── Mutual funds (free AMFI data via mfapi.in) and live investment values ──
+let _invFund = { code: '', name: '' };
+let _mfResults = [];
+let _mfSearchTimer = null;
+let _mfLastFail = 0;
+let _mfRefreshing = false;
+let _navCache = (function(){ try { return JSON.parse(localStorage.getItem('mfNavCache') || '{}'); } catch(_) { return {}; } })();
+function persistNavCache() { try { localStorage.setItem('mfNavCache', JSON.stringify(_navCache)); } catch(_) {} }
+function renderInvFundChosen() {
+  const el = document.getElementById('invFundChosen');
+  if (!el) return;
+  if (!_invFund.code) { el.textContent = ''; return; }
+  const nc = _navCache[_invFund.code];
+  el.textContent = `✓ ${_invFund.name}${nc ? ` · NAV ₹${nc.nav} (${nc.date})` : ''}`;
+}
+function searchMfDebounced() { clearTimeout(_mfSearchTimer); _mfSearchTimer = setTimeout(searchMf, 400); }
+async function searchMf() {
+  const q = document.getElementById('invFundSearch').value.trim();
+  const box = document.getElementById('invFundResults');
+  if (q.length < 3) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div style="font-size:12px;color:var(--muted);">Searching…</div>';
+  try {
+    const r = await fetch('https://api.mfapi.in/mf/search?q=' + encodeURIComponent(q));
+    _mfResults = (await r.json()).slice(0, 8);
+    box.innerHTML = _mfResults.length
+      ? _mfResults.map((m, i) => `<button type="button" onclick="pickMfScheme(${i})" style="display:block;width:100%;text-align:left;margin-bottom:5px;padding:9px 12px;border-radius:10px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:12px;font-weight:600;cursor:pointer;">${escapeHtml(m.schemeName)}</button>`).join('')
+      : '<div style="font-size:12px;color:var(--muted);">No fund found — try fewer words, e.g. the fund house + category.</div>';
+  } catch (e) {
+    box.innerHTML = '<div style="font-size:12px;color:var(--expense);">Couldn\'t reach the fund list — check your internet and try again.</div>';
+  }
+}
+async function pickMfScheme(i) {
+  const m = _mfResults[i];
+  if (!m) return;
+  _invFund = { code: String(m.schemeCode), name: m.schemeName };
+  document.getElementById('invFundResults').innerHTML = '';
+  document.getElementById('invFundSearch').value = '';
+  const nameEl = document.getElementById('invName');
+  if (!nameEl.value.trim()) nameEl.value = m.schemeName;
+  renderInvFundChosen();
+  toggleGoldFields();
+  try { await fetchMfNav(_invFund.code); renderInvFundChosen(); } catch (_) {}
+}
+async function fetchMfNav(code) {
+  const r = await fetch(`https://api.mfapi.in/mf/${code}/latest`);
+  const j = await r.json();
+  const d = j && j.data && j.data[0];
+  if (!d) throw new Error('No NAV');
+  _navCache[code] = { nav: parseFloat(d.nav), date: d.date, ts: Date.now() };
+  persistNavCache();
+  return _navCache[code];
+}
+// Units and total invested for a SIP: one instalment on the chosen day of every
+// month since the start date, each bought at the first NAV published on/after it.
+function computeSipUnits(i, hist) {
+  const asc = hist.map(h => { const [d, m, y] = h.date.split('-'); return [`${y}-${m}-${d}`, parseFloat(h.nav)]; })
+                  .filter(x => x[1] > 0).sort((a, b) => a[0] < b[0] ? -1 : 1);
+  const start = i.sipStart, amt = i.sipAmount || 0;
+  const day = Math.min(31, Math.max(1, i.sipDay || 1));
+  const today = new Date().toISOString().slice(0, 10);
+  let [y, m] = start.split('-').map(Number);
+  let units = 0, invested = 0, n = 0;
+  while (y < 2100) {
+    const dd = Math.min(day, new Date(y, m, 0).getDate());
+    const ds = `${y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    if (ds > today) break;
+    if (ds >= start) {
+      const row = asc.find(r => r[0] >= ds);
+      if (row) { units += amt / row[1]; invested += amt; n++; }
+    }
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return { units, invested, n };
+}
+// Pull fresh NAVs (every ~6h) and recompute SIPs (once a day), then redraw
+async function refreshMfData(force) {
+  if (_mfRefreshing || (!force && Date.now() - _mfLastFail < 10 * 60 * 1000)) return;
+  const items = investments.filter(i => (i.type === 'mf' || i.type === 'sip') && i.schemeCode);
+  if (!items.length) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const codes = [...new Set(items.filter(i => !_navCache[i.schemeCode] || Date.now() - _navCache[i.schemeCode].ts > 6 * 3600 * 1000).map(i => i.schemeCode))];
+  const sipsDue = items.filter(i => i.type === 'sip' && i.sipAmount && i.sipStart && i.sipAsOf !== today);
+  if (!force && !codes.length && !sipsDue.length) return;
+  _mfRefreshing = true;
+  let changed = false, sipChanged = false;
+  try {
+    for (const c of codes) { await fetchMfNav(c); changed = true; }
+    for (const i of sipsDue) {
+      const r = await fetch(`https://api.mfapi.in/mf/${i.schemeCode}`);
+      const j = await r.json();
+      const res = computeSipUnits(i, j.data || []);
+      Object.assign(i, { sipUnits: res.units, sipInvested: res.invested, sipCount: res.n, sipAsOf: today, updatedAt: Date.now() });
+      sipChanged = changed = true;
+    }
+  } catch (e) {
+    console.error('Fund data refresh failed:', e);
+    _mfLastFail = Date.now();
+  }
+  _mfRefreshing = false;
+  if (sipChanged) saveInvestments();
+  if (changed) renderInvestments();
+}
+// The record with its live current value (and, for SIPs, computed invested) filled in
+function liveInv(i) {
+  if (i.type === 'gold' && i.grams && _goldRateCache) return { ...i, currentValue: liveGoldValue(i) };
+  const nc = i.schemeCode ? _navCache[i.schemeCode] : null;
+  if (i.type === 'mf' && nc && i.units > 0) return { ...i, currentValue: i.units * nc.nav };
+  if (i.type === 'sip') {
+    const inv = i.sipInvested || 0;
+    return { ...i, invested: inv, currentValue: (nc && i.sipUnits) ? i.sipUnits * nc.nav : inv };
+  }
+  if (i.type === 'stocks' && i.qty > 0 && i.curPrice > 0) return { ...i, currentValue: i.qty * i.curPrice };
+  return i;
 }
 
 function saveInvestment() {
-  const name = document.getElementById('invName').value.trim();
-  const invested = parseAmt(document.getElementById('invInvested').value);
+  const t = invSelectedType;
+  let name = document.getElementById('invName').value.trim() || (_invFund.name || '');
+  let invested = parseAmt(document.getElementById('invInvested').value);
   const currentValue = parseAmt(document.getElementById('invCurrent').value);
-  const date = document.getElementById('invDate').value;
+  let date = document.getElementById('invDate').value;
   const notes = document.getElementById('invNotes').value.trim();
   if (!name) { alert('Please enter a name'); return; }
-  if (invested <= 0) { alert('Please enter invested amount'); return; }
-  const isGold = invSelectedType === 'gold';
+  const isGold = t === 'gold';
   const grams  = isGold ? (parseFloat(document.getElementById('invGrams').value) || 0) : 0;
   const purity = isGold ? document.getElementById('invPurity').value : '';
   if (isGold && grams <= 0) { alert('Please enter grams of gold'); return; }
 
+  const extra = { schemeCode:'', schemeName:'', units:0, qty:0, buyPrice:0, curPrice:0, sipAmount:0, sipDay:0, sipStart:'' };
+  if (t === 'mf' || t === 'sip') { extra.schemeCode = _invFund.code; extra.schemeName = _invFund.name; }
+  if (t === 'mf') {
+    extra.units = parseFloat(document.getElementById('invUnits').value) || 0;
+    if (extra.schemeCode && extra.units <= 0) { alert('Please enter the units you hold'); return; }
+  }
+  if (t === 'sip') {
+    extra.sipAmount = parseAmt(document.getElementById('invSipAmount').value);
+    extra.sipStart  = document.getElementById('invSipStart').value;
+    extra.sipDay    = parseInt(document.getElementById('invSipDay').value) || (extra.sipStart ? new Date(extra.sipStart).getDate() : 0);
+    if (!extra.schemeCode) { alert('Please search and pick the mutual fund'); return; }
+    if (extra.sipAmount <= 0) { alert('Please enter the monthly SIP amount'); return; }
+    if (!extra.sipStart) { alert('Please enter the SIP start date'); return; }
+    date = extra.sipStart;
+  }
+  if (t === 'stocks') {
+    extra.qty      = parseFloat(document.getElementById('invQty').value) || 0;
+    extra.buyPrice = parseFloat(document.getElementById('invBuyPrice').value) || 0;
+    extra.curPrice = parseFloat(document.getElementById('invCurPrice').value) || 0;
+    if (invested <= 0 && extra.qty > 0 && extra.buyPrice > 0) invested = Math.round(extra.qty * extra.buyPrice * 100) / 100;
+  }
+  if (t !== 'sip' && invested <= 0) { alert('Please enter invested amount'); return; }
+
+  let cur = currentValue || invested;
+  const nc = extra.schemeCode ? _navCache[extra.schemeCode] : null;
+  if (t === 'mf' && nc && extra.units > 0) cur = extra.units * nc.nav;
+  if (t === 'stocks' && extra.qty > 0 && extra.curPrice > 0) cur = extra.qty * extra.curPrice;
+
   if (invEditingId) {
     const inv = investments.find(x => x.id === invEditingId);
-    if (inv) Object.assign(inv, {name, type:invSelectedType, invested, currentValue:currentValue||invested, date, notes, grams, purity, updatedAt: Date.now()});
+    if (inv) {
+      const keep = (t === 'sip' && inv.type === 'sip' && inv.schemeCode === extra.schemeCode) ? { sipUnits: inv.sipUnits, sipInvested: inv.sipInvested, sipCount: inv.sipCount } : { sipUnits: 0, sipInvested: 0, sipCount: 0 };
+      Object.assign(inv, {name, type:t, invested, currentValue:cur, date, notes, grams, purity, ...extra, ...keep, sipAsOf:'', updatedAt: Date.now()});
+    }
   } else {
     investments.push({
       updatedAt: Date.now(),
-      id: uid(), name, type: invSelectedType,
-      invested, currentValue: currentValue || invested,
+      id: uid(), name, type: t,
+      invested, currentValue: cur,
       date: date || new Date().toISOString().slice(0,10),
-      notes, grams, purity,
+      notes, grams, purity, ...extra,
+      sipUnits: 0, sipInvested: 0, sipCount: 0, sipAsOf: '',
     });
   }
   saveInvestments();
@@ -6326,11 +6548,7 @@ function renderInvestments() {
   const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'2-digit' }) : '';
 
   // Apply live gold values
-  const liveInvestments = investments.map(i =>
-    (i.type === 'gold' && i.grams && _goldRateCache)
-      ? { ...i, currentValue: liveGoldValue(i) }
-      : i
-  );
+  const liveInvestments = investments.map(liveInv);
 
   // Totals
   const totalInvested = liveInvestments.reduce((s,i) => s + (i.invested||0), 0);
@@ -6436,6 +6654,13 @@ function renderInvestments() {
           let meta = `${fmtDate(inv.date)}`;
           if (inv.type === 'gold' && inv.grams) {
             meta = `🥇 ${inv.grams}g ${inv.purity==='24'?'24K':'22K'} · ${fmtDate(inv.date)}`;
+          } else if (inv.type === 'mf' && inv.schemeCode && inv.units) {
+            const nc = _navCache[inv.schemeCode];
+            meta = `${Number(inv.units).toFixed(3)} units${nc ? ` · NAV ₹${nc.nav.toFixed(2)}` : ''} · ${fmtDate(inv.date)}`;
+          } else if (inv.type === 'sip') {
+            meta = `🔁 ₹${Number(inv.sipAmount||0).toLocaleString('en-IN')}/mo on ${inv.sipDay}th · ${inv.sipCount||0} instalments${inv.sipUnits ? ` · ${inv.sipUnits.toFixed(3)} units` : ''}`;
+          } else if (inv.type === 'stocks' && inv.qty) {
+            meta = `${inv.qty} × ₹${inv.curPrice || inv.buyPrice || 0} · ${fmtDate(inv.date)}`;
           }
           return `<div class="parked-item" onclick="openInvestmentModal('${inv.id}')" style="cursor:pointer;">
             <div class="parked-item-info">
@@ -6459,6 +6684,8 @@ function renderInvestments() {
     container.innerHTML = tabsHtml + sections;
   }
 
+  refreshMfData();
+
   // Auto-fetch gold rate if any gold items but no cache
   if (!_goldRateCache && liveInvestments.some(i => i.type === 'gold')) {
     refreshGoldRate(false).then(() => { if (_goldRateCache) renderInvestments(); });
@@ -6473,7 +6700,7 @@ function renderInvChart() {
   // Group by type using current value (live for gold)
   const totals = {};
   investments.forEach(inv => {
-    const cv = (inv.type === 'gold' && inv.grams && _goldRateCache) ? liveGoldValue(inv) : (inv.currentValue || 0);
+    const cv = liveInv(inv).currentValue || 0;
     totals[inv.type] = (totals[inv.type] || 0) + cv;
   });
   const types = INV_TYPES.filter(t => totals[t.id] > 0);
@@ -7127,10 +7354,10 @@ function computeParkedDiversification(includeExitedShops) {
   });
 }
 function computeInvestDiversification() {
-  return computeDiversification(investments || [], INV_TYPES, i => ({
-    invested: i.invested || 0,
-    current: (i.type === 'gold' && i.grams && _goldRateCache) ? liveGoldValue(i) : (i.currentValue || 0),
-  }));
+  return computeDiversification(investments || [], INV_TYPES, i => {
+    const l = liveInv(i);
+    return { invested: l.invested || 0, current: l.currentValue || 0 };
+  });
 }
 // Small bar chart on the Parked Money page: % growth (profit ÷ invested) per
 // instrument type, open entries only — same basis as the "Currently Parked" card.
