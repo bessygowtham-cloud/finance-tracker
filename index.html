@@ -6826,7 +6826,9 @@ function openParkedModal(id) {
   const p = id ? state.parkedMoney.find(x => x.id === id) : null;
   document.getElementById('parkedModalTitle').textContent = p ? 'Edit Entry' : 'Add Entry';
   document.getElementById('parkedDeleteBtn').style.display = p ? '' : 'none';
-  document.getElementById('parkedPartialBtn').style.display = (p && p.type === 'fd' && !isLoanClosed(p)) ? '' : 'none';
+  const _pb = document.getElementById('parkedPartialBtn');
+  _pb.style.display = (p && (p.type === 'fd' || p.type === 'loan') && !isLoanClosed(p)) ? '' : 'none';
+  _pb.textContent = (p && p.type === 'loan') ? '↙️ Partial Closure' : '↙️ Partial Withdraw';
   _parkedSelectedType = p ? p.type : 'fd';
   _parkedPurity = (p && p.purity) ? p.purity : '22';
   document.getElementById('parkedName').value   = p ? p.name : '';
@@ -6922,6 +6924,7 @@ function partialWithdrawParked() {
   const p = state.parkedMoney.find(x => x.id === _parkedEditingId);
   if (!p) return;
   const currentAmt = p.amount || 0;
+  if (p.type === 'loan') return partialCloseLoan(p, currentAmt);
   const input = prompt(`Partial withdrawal from "${p.name}"\nCurrent balance: ${fmt(currentAmt)}\n\nHow much are you withdrawing & closing?`);
   if (input == null) return;
   const amt = parseAmt(input);
@@ -6945,6 +6948,46 @@ function partialWithdrawParked() {
   renderParked();
   alert(`${fmt(amt)} withdrawn and moved to Closed.\nRemaining FD balance: ${fmt(p.amount)}`);
   openParkedModal(_parkedEditingId);
+}
+
+// Loan partial closure: the repaid part becomes its own closed entry on the date
+// given (so it earns interest only up to then); the rest stays open under the
+// original entry, still running from the original start date.
+function partialCloseLoan(p, currentAmt) {
+  const input = prompt(`Partial closure of loan to "${p.name}"\nCurrent loan: ${fmt(currentAmt)}\n\nHow much was repaid / closed?`);
+  if (input == null) return;
+  const amt = parseAmt(input);
+  if (!amt || amt <= 0) return alert('Please enter a valid amount.');
+  if (amt >= currentAmt) return alert('That\'s the full loan — set a Loan Close Date instead to close the whole loan.');
+  const today = new Date().toISOString().slice(0, 10);
+  const dIn = prompt('Date it was closed?\n(DD/MM/YYYY — leave as is for today)', today.split('-').reverse().join('/'));
+  if (dIn == null) return;
+  let m = dIn.trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  let closeDate = m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : (/^\d{4}-\d{2}-\d{2}$/.test(dIn.trim()) ? dIn.trim() : '');
+  if (!closeDate || isNaN(new Date(closeDate))) return alert('Please enter the date like 25/12/2026.');
+  if (p.date && closeDate < p.date) return alert('The closing date can\'t be before the loan start date.');
+
+  const share = amt / currentAmt;
+  const upfront = p.interestUpfront || 0;
+  const closedUpfront = Math.round(upfront * share);
+  p.amount = currentAmt - amt;
+  p.interestUpfront = upfront - closedUpfront;
+  p.updatedAt = Date.now();
+
+  state.parkedMoney.push({
+    id: uid(), createdAt: Date.now(), updatedAt: Date.now(),
+    type: 'loan', name: p.name, amount: amt, date: p.date,
+    notes: p.notes || '', grams: 0, purity: '',
+    interestPct: p.interestPct || 0,
+    closeDate,
+    interestUpfront: closedUpfront, compounding: '',
+    receipt: '', receiptType: '', receiptName: '',
+  });
+
+  save();
+  renderParked();
+  alert(`${fmt(amt)} closed on ${closeDate.split('-').reverse().join('/')} and moved to Closed.\nRemaining loan: ${fmt(p.amount)}`);
+  openParkedModal(p.id);
 }
 
 // Current live value of a parked gold entry (grams × live Chennai rate)
