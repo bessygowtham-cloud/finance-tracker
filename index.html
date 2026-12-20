@@ -6204,6 +6204,11 @@ let _mfSearchTimer = null;
 let _mfLastFail = 0;
 let _mfRefreshing = false;
 let _navCache = (function(){ try { return JSON.parse(localStorage.getItem('mfNavCache') || '{}'); } catch(_) { return {}; } })();
+// Some browsers/service workers fail one specific URL repeatedly; a changed query string always gets through
+async function mfFetch(url) {
+  try { const r = await fetch(url); if (r.ok) return r; } catch (_) {}
+  return fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now());
+}
 function persistNavCache() { try { localStorage.setItem('mfNavCache', JSON.stringify(_navCache)); } catch(_) {} }
 function renderInvFundChosen() {
   const el = document.getElementById('invFundChosen');
@@ -6219,7 +6224,7 @@ async function searchMf() {
   if (q.length < 3) { box.innerHTML = ''; return; }
   box.innerHTML = '<div style="font-size:12px;color:var(--muted);">Searching…</div>';
   try {
-    const r = await fetch('https://api.mfapi.in/mf/search?q=' + encodeURIComponent(q));
+    const r = await mfFetch('https://api.mfapi.in/mf/search?q=' + encodeURIComponent(q));
     _mfResults = (await r.json()).slice(0, 8);
     box.innerHTML = _mfResults.length
       ? _mfResults.map((m, i) => `<button type="button" onclick="pickMfScheme(${i})" style="display:block;width:100%;text-align:left;margin-bottom:5px;padding:9px 12px;border-radius:10px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:12px;font-weight:600;cursor:pointer;">${escapeHtml(m.schemeName)}</button>`).join('')
@@ -6241,7 +6246,7 @@ async function pickMfScheme(i) {
   try { await fetchMfNav(_invFund.code); renderInvFundChosen(); } catch (_) {}
 }
 async function fetchMfNav(code) {
-  const r = await fetch(`https://api.mfapi.in/mf/${code}/latest`);
+  const r = await mfFetch(`https://api.mfapi.in/mf/${code}/latest`);
   const j = await r.json();
   const d = j && j.data && j.data[0];
   if (!d) throw new Error('No NAV');
@@ -6285,7 +6290,7 @@ async function refreshMfData(force) {
   try {
     for (const c of codes) { await fetchMfNav(c); changed = true; }
     for (const i of sipsDue) {
-      const r = await fetch(`https://api.mfapi.in/mf/${i.schemeCode}`);
+      const r = await mfFetch(`https://api.mfapi.in/mf/${i.schemeCode}`);
       const j = await r.json();
       const res = computeSipUnits(i, j.data || []);
       Object.assign(i, { sipUnits: res.units, sipInvested: res.invested, sipCount: res.n, sipAsOf: today, updatedAt: Date.now() });
